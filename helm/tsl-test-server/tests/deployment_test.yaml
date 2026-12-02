@@ -1,0 +1,333 @@
+suite: deployment
+templates:
+  - templates/deployment.yaml
+release:
+  name: tsl-test-server
+  namespace: tools
+# A fixed version: the cases test the templates, not the release they are in.
+chart:
+  version: 9.9.9
+set:
+  image.tag: sha-0a1b2c3
+tests:
+  - it: is one Deployment named after the release and the chart
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: Deployment}
+      - equal: {path: metadata.name, value: tsl-test-server}
+      - equal: {path: 'metadata.labels["helm.sh/chart"]', value: tsl-test-server-9.9.9}
+
+  - it: appends the chart name to a release name that does not contain it
+    release:
+      name: lists
+    asserts:
+      - equal: {path: metadata.name, value: lists-tsl-test-server}
+
+  - it: takes fullnameOverride as the whole name
+    set:
+      fullnameOverride: trust-lists
+    asserts:
+      - equal: {path: metadata.name, value: trust-lists}
+
+  - it: takes nameOverride into the name and the selector
+    set:
+      nameOverride: lists
+    asserts:
+      - equal: {path: metadata.name, value: tsl-test-server-lists}
+      - equal: {path: 'spec.selector.matchLabels["app.kubernetes.io/name"]', value: lists}
+
+  # --- replicas
+
+  - it: runs one pod by default
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+
+  - it: can be stopped with zero replicas, and run with more than one
+    set:
+      replicaCount: 0
+    asserts:
+      - equal: {path: spec.replicas, value: 0}
+
+  - it: refuses a negative replica count
+    set:
+      replicaCount: -1
+    asserts:
+      - failedTemplate:
+          errorPattern: "replicaCount"
+
+  # --- image
+
+  - it: refuses to render without a tag or a digest
+    set:
+      image.tag: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "image.tag or image.digest is required"
+
+  - it: takes a tag as it is written
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/test-government/tsl-test-server:sha-0a1b2c3
+      - equal: {path: "spec.template.spec.containers[0].imagePullPolicy", value: IfNotPresent}
+      - notExists: {path: spec.template.spec.imagePullSecrets}
+
+  - it: appends a digest to the tag, and takes a digest alone
+    set:
+      image.tag: ""
+      image.digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/test-government/tsl-test-server@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+  - it: refuses the tag latest
+    set:
+      image.tag: latest
+    asserts:
+      - failedTemplate:
+          errorPattern: "image"
+
+  - it: passes pull secrets to the pod
+    set:
+      image.pullSecrets:
+        - name: pull-secret
+    asserts:
+      - equal: {path: spec.template.spec.imagePullSecrets, value: [{name: pull-secret}]}
+
+  # --- configuration
+
+  - it: runs the image's example when no configuration is given, and mounts only /tmp
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:examples/v5-vs-v6.yml"}
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value: [{name: tmp, mountPath: /tmp}]
+      - equal:
+          path: spec.template.spec.volumes
+          value: [{name: tmp, emptyDir: {sizeLimit: 64Mi}}]
+
+  - it: takes another example of the image
+    set:
+      config.example: pivot-transition/chain-4-overlapped.yml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:examples/pivot-transition/chain-4-overlapped.yml"}
+
+  - it: refuses an example that leaves examples/
+    set:
+      config.example: ../application.yml
+    asserts:
+      - failedTemplate:
+          errorPattern: "example"
+
+  - it: mounts its own Secret when the values carry the configuration
+    set:
+      config.content: "tsl: {}"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:/etc/tsl/config/application.yml"}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: config, mountPath: /etc/tsl/config, readOnly: true}
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: config
+            secret:
+              secretName: tsl-test-server-config
+              items: [{key: application.yml, path: application.yml}]
+
+  - it: mounts an existing Secret instead
+    set:
+      config.existingSecret: my-config
+    asserts:
+      - equal: {path: 'spec.template.spec.volumes[0].secret.secretName', value: my-config}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:/etc/tsl/config/application.yml"}
+
+  - it: refuses a configuration from two places
+    set:
+      config.content: "tsl: {}"
+      config.existingSecret: my-config
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.content and config.existingSecret are both set"
+
+  # --- templates and keystores
+
+  - it: mounts every template ConfigMap, its own and existing, in one directory
+    set:
+      templates.files:
+        lotl.xml.template: "<a/>"
+      templates.binaryFiles:
+        EE_T.xml: PGEvPg==
+      templates.existingConfigMaps: [more-templates]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: templates, mountPath: /etc/tsl/templates, readOnly: true}
+      - lengthEqual: {path: 'spec.template.spec.volumes[0].projected.sources', count: 3}
+      - matchRegex: {path: 'spec.template.spec.volumes[0].projected.sources[0].configMap.name', pattern: "^tsl-test-server-template-[a-f0-9]{10}$"}
+      - equal: {path: 'spec.template.spec.volumes[0].projected.sources[2].configMap.name', value: more-templates}
+
+  - it: refuses one file name with two contents
+    set:
+      templates.files:
+        EE_T.xml: "<a/>"
+      templates.binaryFiles:
+        EE_T.xml: PGEvPg==
+    asserts:
+      - failedTemplate:
+          errorPattern: "templates.files and templates.binaryFiles both have EE_T.xml"
+
+  - it: refuses a file name that is not a key of a ConfigMap
+    set:
+      templates.files:
+        "a/b.xml": "<a/>"
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'a/b.xml'"
+
+  - it: mounts the keystore Secrets, its own and existing, in one directory
+    set:
+      keystores.files:
+        signer.keystore.p12: AAAA
+      keystores.existingSecrets: [more-keystores]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: keystores, mountPath: /etc/tsl/keys, readOnly: true}
+      - equal:
+          path: spec.template.spec.volumes[0].projected.sources
+          value: [{secret: {name: tsl-test-server-keystores}}, {secret: {name: more-keystores}}]
+
+  - it: refuses a keystore that is not base64
+    set:
+      keystores.files:
+        signer.keystore.p12: "not base64!"
+    asserts:
+      - failedTemplate:
+          errorPattern: "keystores"
+
+  - it: changes the pod when a file of the values changes
+    set:
+      templates.files:
+        lotl.xml.template: "<a/>"
+    asserts:
+      - matchRegex: {path: 'spec.template.metadata.annotations["checksum/files"]', pattern: "^[a-f0-9]{64}$"}
+      - notEqual:
+          path: 'spec.template.metadata.annotations["checksum/files"]'
+          value: 4e0f6ef0ca50b4e0a3c1fd5f2b1e4b3a9a3b7e2f0d2c5a6b7c8d9e0f1a2b3c4d
+
+  # --- environment
+
+  - it: gives the server the Service's address and the fixed port
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: TSL_BASE_URL, value: "http://tsl-test-server.tools.svc:8080"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SERVER_PORT, value: "8080"}
+      - equal: {path: 'spec.template.spec.containers[0].ports', value: [{name: http, containerPort: 8080, protocol: TCP}]}
+
+  - it: follows the Service's port and name in the address
+    set:
+      service.port: 80
+      fullnameOverride: trust-lists
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: TSL_BASE_URL, value: "http://trust-lists.tools.svc:80"}
+
+  - it: takes baseUrl as written, without a trailing slash
+    set:
+      baseUrl: https://tsl.example.invalid/
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: TSL_BASE_URL, value: "https://tsl.example.invalid"}
+
+  - it: appends extraEnv
+    set:
+      extraEnv:
+        - name: JAVA_TOOL_OPTIONS
+          value: -Xmx256m
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: JAVA_TOOL_OPTIONS, value: -Xmx256m}
+
+  - it: refuses a variable of its own in extraEnv
+    set:
+      extraEnv:
+        - name: SERVER_PORT
+          value: "9090"
+    asserts:
+      - failedTemplate:
+          errorPattern: "extraEnv must not set SERVER_PORT"
+
+  # --- probes, resources, security
+
+  - it: probes Spring Boot's health addresses
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].startupProbe.httpGet', value: {path: /actuator/health/readiness, port: http}}
+      - equal: {path: 'spec.template.spec.containers[0].readinessProbe.httpGet', value: {path: /actuator/health/readiness, port: http}}
+      - equal: {path: 'spec.template.spec.containers[0].livenessProbe.httpGet', value: {path: /actuator/health/liveness, port: http}}
+      - equal: {path: 'spec.template.spec.containers[0].startupProbe.failureThreshold', value: 90}
+
+  - it: leaves a probe out when it is switched off
+    set:
+      probes.liveness.enabled: false
+    asserts:
+      - notExists: {path: 'spec.template.spec.containers[0].livenessProbe'}
+      - exists: {path: 'spec.template.spec.containers[0].readinessProbe'}
+
+  - it: has no resources by default and takes them as written
+    asserts:
+      - notExists: {path: 'spec.template.spec.containers[0].resources'}
+
+  - it: meets the restricted profile as the image's user
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile: {type: RuntimeDefault}
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            privileged: false
+            capabilities: {drop: [ALL]}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: spec.template.spec.enableServiceLinks, value: false}
+
+  - it: leaves the ids to the cluster when they are null, and stays not root
+    set:
+      security.runAsUser: null
+      security.runAsGroup: null
+      security.fsGroup: null
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+
+  - it: refuses a value the chart does not have
+    set:
+      ingress.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "ingress"

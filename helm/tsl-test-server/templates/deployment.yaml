@@ -1,0 +1,139 @@
+{{- $configSecret := include "tsl-test-server.configSecretName" . -}}
+{{- $templateConfigMaps := include "tsl-test-server.templateConfigMaps" . | trim | splitList "\n" | compact -}}
+{{- $keystoreSecrets := include "tsl-test-server.keystoreSecrets" . | trim | splitList "\n" | compact -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tsl-test-server.fullname" . }}
+  labels:
+    {{- include "tsl-test-server.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "tsl-test-server.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "tsl-test-server.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # The server reads its files once, when it starts: a change of what the values carry is
+        # a change of the pod. A change inside an existing ConfigMap or Secret is not seen here.
+        checksum/files: {{ dict "config" .Values.config "templates" .Values.templates "keystores" .Values.keystores | toJson | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "tsl-test-server.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      # The namespace's Services must not reach the server as environment variables: Spring
+      # Boot reads its configuration from there.
+      enableServiceLinks: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- include "tsl-test-server.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: tsl-test-server
+          image: {{ include "tsl-test-server.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- include "tsl-test-server.containerSecurityContext" . | nindent 12 }}
+          env:
+            {{- include "tsl-test-server.env" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          {{- if .Values.probes.startup.enabled }}
+          startupProbe:
+            {{- include "tsl-test-server.probe" (dict "group" "readiness" "probe" .Values.probes.startup) | nindent 12 }}
+          {{- end }}
+          {{- if .Values.probes.readiness.enabled }}
+          readinessProbe:
+            {{- include "tsl-test-server.probe" (dict "group" "readiness" "probe" .Values.probes.readiness) | nindent 12 }}
+          {{- end }}
+          {{- if .Values.probes.liveness.enabled }}
+          livenessProbe:
+            {{- include "tsl-test-server.probe" (dict "group" "liveness" "probe" .Values.probes.liveness) | nindent 12 }}
+          {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # /tmp is the one path the image writes; the rest of its filesystem is read-only.
+          volumeMounts:
+            {{- if $configSecret }}
+            - name: config
+              mountPath: /etc/tsl/config
+              readOnly: true
+            {{- end }}
+            {{- if $templateConfigMaps }}
+            - name: templates
+              mountPath: /etc/tsl/templates
+              readOnly: true
+            {{- end }}
+            {{- if $keystoreSecrets }}
+            - name: keystores
+              mountPath: /etc/tsl/keys
+              readOnly: true
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        {{- if $configSecret }}
+        - name: config
+          secret:
+            secretName: {{ $configSecret }}
+            items:
+              - key: application.yml
+                path: application.yml
+        {{- end }}
+        {{- if $templateConfigMaps }}
+        - name: templates
+          projected:
+            sources:
+              {{- range $templateConfigMaps }}
+              - configMap:
+                  name: {{ . }}
+              {{- end }}
+        {{- end }}
+        {{- if $keystoreSecrets }}
+        - name: keystores
+          projected:
+            sources:
+              {{- range $keystoreSecrets }}
+              - secret:
+                  name: {{ . }}
+              {{- end }}
+        {{- end }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.volumes.tmp.sizeLimit }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

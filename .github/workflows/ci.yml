@@ -2,7 +2,9 @@
 #
 #   pull request   gate, test
 #   push to main   gate, test  ->  publish: ghcr.io/test-government/tsl-test-server:sha-<commit>
-#   tag v<x.y.z>   gate, test  ->  publish: the same image built from the tag, also as <x.y.z>
+#                              ->  chart: x.y.z-dev.<time>.g<commit>, which runs that image
+#   tag v<x.y.z>   gate, test  ->  publish: the image built from the tag, also as <x.y.z>
+#                              ->  chart: x.y.z, which runs that image
 #
 # No `latest`: an image is published under a name that is not moved, and whoever uses it pins one.
 #
@@ -11,7 +13,8 @@
 #   nothing; a failed publish is repaired by a new commit;
 # - not startable by hand: there is no workflow_dispatch here;
 # - `publish` cannot start unless `gate` and `test` of this run, so of this commit, passed;
-# - only `publish` can write packages, and it runs on main or on a tag, never for a pull request;
+# - only `publish` and `chart` can write packages, and they run on main or on a tag, never for
+#   a pull request;
 # - only in Test-Government/TSL-test-server: a fork has this file too, and a push to its main
 #   must not try to publish.
 name: ci
@@ -62,6 +65,8 @@ jobs:
     permissions:
       contents: read
       packages: write # push the image to ghcr.io
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,10 +90,38 @@ jobs:
             type=sha
       # No cache: what this job builds is what it publishes, and a cache of this repository is
       # written by jobs that run a pull request's code.
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  # The chart of that image, to oci://ghcr.io/test-government/charts/tsl-test-server, with the
+  # image's tag and digest as its defaults (scripts/chart-publish.sh).
+  chart:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # push the chart to ghcr.io
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache: what this job installs goes into what it publishes, and a cache of this
+      # repository is written by jobs that run a pull request's code.
+      - uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
+        with:
+          enable-cache: false
+          refresh-cli: true
+          devbox-version: 0.23.0
+          sha256-checksum: 2fd0e6ca5d54b14e6eca9ee25d5ab99288eb22de050e42c4dc2f4c27a5a85e1f # the devbox binary in devbox_0.23.0_linux_amd64.tar.gz
+      - name: package and push the chart
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+        run: devbox run -- sh scripts/chart-publish.sh

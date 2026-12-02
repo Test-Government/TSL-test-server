@@ -1,0 +1,26 @@
+{{- /* One ConfigMap per file: an object holds 1 MiB, and a list of lists alone can be half of
+       that. Text goes in as text (a JSON string is a YAML string, and keeps every character);
+       a binary file as the base64 the values give. */ -}}
+{{- $_ := include "tsl-test-server.templateConfigMaps" . -}}
+{{- range $name, $content := .Values.templates.files }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tsl-test-server.templateConfigMapName" (dict "root" $ "file" $name) }}
+  labels:
+    {{- include "tsl-test-server.labels" $ | nindent 4 }}
+data:
+  {{ $name | quote }}: {{ $content | toRawJson }}
+{{- end }}
+{{- range $name, $content := .Values.templates.binaryFiles }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tsl-test-server.templateConfigMapName" (dict "root" $ "file" $name) }}
+  labels:
+    {{- include "tsl-test-server.labels" $ | nindent 4 }}
+binaryData:
+  {{ $name | quote }}: {{ $content | quote }}
+{{- end }}

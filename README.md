@@ -66,10 +66,16 @@ About the image:
   `/actuator/health/readiness`.
 * The heap is 75% of the container's memory limit (`JAVA_TOOL_OPTIONS`); set the variable to size it differently.
 
+## Running on Kubernetes
+
+The Helm chart in [`helm/tsl-test-server`](helm/tsl-test-server) is published with every image, as
+`oci://ghcr.io/test-government/charts/tsl-test-server`. Its values carry the application's configuration, the
+templates and the keystores: see the [chart's README](helm/tsl-test-server/README.md).
+
 ## Development
 
 Checks that need no Docker run through [Devbox](https://www.jetify.com/devbox): `devbox run ci`
-([`scripts/ci.sh`](scripts/ci.sh)).
+([`scripts/ci.sh`](scripts/ci.sh)), the chart's ([`scripts/chart.sh`](scripts/chart.sh)) among them.
 The image is checked by building it and running [`scripts/smoke.sh`](scripts/smoke.sh) against it:
 
 ```shell

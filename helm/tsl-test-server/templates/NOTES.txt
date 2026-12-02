@@ -1,0 +1,27 @@
+tsl-test-server runs as {{ include "tsl-test-server.image" . }}
+
+Inside the cluster the lists are at {{ include "tsl-test-server.serviceUrl" . }}/<serve-as>
+{{- if include "tsl-test-server.configSecretName" . }}
+as the configuration in the Secret {{ include "tsl-test-server.configSecretName" . }} names them.
+{{- else }}
+as the image's example configuration examples/{{ .Values.config.example }} names them.
+Set config.content (or config.existingSecret) to serve lists of your own.
+{{- end }}
+
+TSL_BASE_URL is {{ include "tsl-test-server.baseUrl" . }}: a list of lists whose configuration reads it
+points there, and whoever loads the lists has to reach that address.
+
+The server reads its files once, when it starts. A change of the values replaces the pod; after a
+change inside an existing ConfigMap or Secret, restart it yourself:
+
+  kubectl rollout restart deployment/{{ include "tsl-test-server.fullname" . }} --namespace {{ .Release.Namespace }}
+{{- if .Values.tests.enabled }}
+
+Check the installation:
+
+  helm test {{ .Release.Name }} --namespace {{ .Release.Namespace }}
+{{- end }}
+{{- if eq (int .Values.replicaCount) 0 }}
+
+WARNING: replicaCount is 0: no pod runs and the Service answers nobody.
+{{- end }}

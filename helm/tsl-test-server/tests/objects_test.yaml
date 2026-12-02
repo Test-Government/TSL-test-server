@@ -1,0 +1,138 @@
+suite: the configuration, the templates, the keystores, the Service, the ServiceAccount, the test pod, the notes
+release:
+  name: tsl-test-server
+  namespace: tools
+chart:
+  version: 9.9.9
+set:
+  image.tag: sha-0a1b2c3
+tests:
+  - it: renders no Secret and no ConfigMap by default
+    templates:
+      - templates/config.yaml
+      - templates/templates.yaml
+      - templates/keystores.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: keeps the configuration in a Secret, as it was written
+    template: templates/config.yaml
+    set:
+      config.content: "tsl:\n  base-url: ${TSL_BASE_URL}\n"
+    asserts:
+      - isKind: {of: Secret}
+      - equal: {path: metadata.name, value: tsl-test-server-config}
+      - equal: {path: 'data["application.yml"]', value: "tsl:\n  base-url: ${TSL_BASE_URL}\n", decodeBase64: true}
+
+  - it: renders no Secret for an existing one
+    template: templates/config.yaml
+    set:
+      config.existingSecret: my-config
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: gives every template a ConfigMap of its own, text as text and binary as given
+    template: templates/templates.yaml
+    set:
+      templates.files:
+        lotl.xml.template: "<a b=\"c\">\r\n  {X} & 'y'\n</a>\n"
+      templates.binaryFiles:
+        EE_T.xml: PGEvPg0K
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: ConfigMap}
+      - equal:
+          path: 'data["lotl.xml.template"]'
+          value: "<a b=\"c\">\r\n  {X} & 'y'\n</a>\n"
+        documentIndex: 0
+      - equal: {path: 'binaryData["EE_T.xml"]', value: PGEvPg0K}
+        documentIndex: 1
+
+  - it: keeps the keystores in one Secret
+    template: templates/keystores.yaml
+    set:
+      keystores.files:
+        signer.keystore.p12: AAAA
+        signer.truststore.p12: BBBB
+    asserts:
+      - isKind: {of: Secret}
+      - equal: {path: metadata.name, value: tsl-test-server-keystores}
+      - equal: {path: data, value: {signer.keystore.p12: AAAA, signer.truststore.p12: BBBB}}
+
+  - it: is a ClusterIP Service with one port, onto the pods of the Deployment
+    template: templates/service.yaml
+    asserts:
+      - isKind: {of: Service}
+      - equal: {path: spec.type, value: ClusterIP}
+      - equal: {path: spec.ports, value: [{name: http, port: 8080, targetPort: http, protocol: TCP}]}
+      - equal:
+          path: spec.selector
+          value: {app.kubernetes.io/name: tsl-test-server, app.kubernetes.io/instance: tsl-test-server}
+
+  - it: takes a node port only for a NodePort Service
+    template: templates/service.yaml
+    set:
+      service.nodePort: 31083
+    asserts:
+      - notExists: {path: 'spec.ports[0].nodePort'}
+
+  - it: sets the node port of a NodePort Service
+    template: templates/service.yaml
+    set:
+      service.type: NodePort
+      service.nodePort: 31083
+      service.port: 80
+    asserts:
+      - equal: {path: 'spec.ports[0].nodePort', value: 31083}
+      - equal: {path: 'spec.ports[0].port', value: 80}
+
+  - it: creates a ServiceAccount without a token
+    template: templates/serviceaccount.yaml
+    asserts:
+      - isKind: {of: ServiceAccount}
+      - equal: {path: metadata.name, value: tsl-test-server}
+      - equal: {path: automountServiceAccountToken, value: false}
+
+  - it: creates none when told so
+    template: templates/serviceaccount.yaml
+    set:
+      serviceAccount.create: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: tests the Service with the server's own image, under the same restrictions
+    template: templates/tests/test-connection.yaml
+    asserts:
+      - isKind: {of: Pod}
+      - equal: {path: metadata.name, value: tsl-test-server-test}
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: test}
+      - equal: {path: 'spec.containers[0].image', value: ghcr.io/test-government/tsl-test-server:sha-0a1b2c3}
+      - equal:
+          path: spec.containers[0].args
+          value: ["-q", "-T", "10", "-O", "/dev/null", "http://tsl-test-server.tools.svc:8080/actuator/health/readiness"]
+      - equal: {path: 'spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+      - equal: {path: spec.securityContext.runAsNonRoot, value: true}
+      - notEqual: {path: 'metadata.labels["app.kubernetes.io/name"]', value: tsl-test-server}
+
+  - it: renders no test pod when told so
+    template: templates/tests/test-connection.yaml
+    set:
+      tests.enabled: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: says in the notes where the lists are and which configuration names them
+    template: templates/NOTES.txt
+    asserts:
+      - matchRegexRaw: {pattern: "http://tsl-test-server.tools.svc:8080/<serve-as>"}
+      - matchRegexRaw: {pattern: "examples/v5-vs-v6.yml"}
+      - matchRegexRaw: {pattern: "helm test tsl-test-server --namespace tools"}
+
+  - it: names the Secret in the notes, and warns of zero replicas
+    template: templates/NOTES.txt
+    set:
+      config.existingSecret: my-config
+      replicaCount: 0
+    asserts:
+      - matchRegexRaw: {pattern: "Secret my-config"}
+      - matchRegexRaw: {pattern: "WARNING: replicaCount is 0"}
