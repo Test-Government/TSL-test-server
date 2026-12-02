@@ -1,0 +1,120 @@
+# Every switch moved and every pass-through filled. Not a deployment profile; the names are
+# placeholders and the figures are there to be rendered, not recommended.
+nameOverride: tsl
+fullnameOverride: test-tsl
+image:
+  repository: mirror.example.invalid/test-government/tsl-test-server
+  tag: sha-0a1b2c3
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  pullPolicy: Always
+  pullSecrets:
+    - name: pull-secret
+baseUrl: https://tsl.example.invalid
+config:
+  content: |
+    tsl:
+      base-url: ${TSL_BASE_URL}
+      trust-list-factory:
+        template-factory: ee.test_gov.tsl.server.template.PlaceholderValueProcessingTemplateFactory
+        signer: ee.test_gov.tsl.server.signature.DefaultTrustedListSigner
+        media-type-resolver: ee.test_gov.tsl.server.processor.ApplicationXmlMediaTypeResolver
+      trust-lists:
+        - serve-as: lotl.xml
+          signer: &signer
+            keystore: file:/etc/tsl/keys/signer.keystore.p12
+            keystore-password: changeit
+            signature-parameters-builder: ee.test_gov.tsl.server.signature.TrustedListV6SignatureParametersBuilderFactory
+          template:
+            source: file:/etc/tsl/templates/lotl.xml.template
+            placeholder-mappings:
+              '[{OTHER_TSL_LOCATION}]': ${tsl.base-url}/EE_T.xml
+        - serve-as: EE_T.xml
+          template:
+            source: file:/etc/tsl/templates/EE_T.xml
+templates:
+  files:
+    lotl.xml.template: |
+      <?xml version="1.0" encoding="UTF-8"?>
+      <TrustServiceStatusList><TSLLocation>{OTHER_TSL_LOCATION}</TSLLocation></TrustServiceStatusList>
+  binaryFiles:
+    EE_T.xml: PFRydXN0U2VydmljZVN0YXR1c0xpc3QvPg0K
+  existingConfigMaps:
+    - more-templates
+keystores:
+  files:
+    signer.keystore.p12: AAAA
+  existingSecrets:
+    - more-keystores
+extraEnv:
+  - name: JAVA_TOOL_OPTIONS
+    value: -XX:MaxRAMPercentage=50.0
+  - name: POD_NAME
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.name
+replicaCount: 2
+service:
+  type: NodePort
+  port: 80
+  nodePort: 31083
+  annotations:
+    example.invalid/note: tsl
+serviceAccount:
+  name: test-tsl-account
+  annotations:
+    example.invalid/note: tsl
+probes:
+  startup:
+    periodSeconds: 1
+    timeoutSeconds: 1
+    failureThreshold: 600
+  readiness:
+    periodSeconds: 2
+    timeoutSeconds: 1
+    failureThreshold: 2
+  liveness:
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 5
+resources:
+  requests:
+    cpu: 100m
+    memory: 384Mi
+  limits:
+    memory: 768Mi
+security:
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+volumes:
+  tmp:
+    sizeLimit: 8Mi
+terminationGracePeriodSeconds: 10
+podAnnotations:
+  example.invalid/note: tsl
+podLabels:
+  example.invalid/tier: test
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations:
+  - key: example.invalid/test
+    operator: Exists
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 1
+        preference:
+          matchExpressions:
+            - key: example.invalid/pool
+              operator: In
+              values:
+                - test
+priorityClassName: example-priority
+extraVolumes:
+  - name: extra
+    emptyDir: {}
+extraVolumeMounts:
+  - name: extra
+    mountPath: /extra
+tests:
+  enabled: true

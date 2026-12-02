@@ -1,9 +1,16 @@
 {
   "packages": {
-    "shellcheck": "latest",
-    "hadolint":   "latest",
-    "actionlint": "latest",
-    "zizmor":     "latest"
+    "shellcheck":                           "latest",
+    "hadolint":                             "latest",
+    "actionlint":                           "latest",
+    "zizmor":                               "latest",
+    "kubernetes-helm":                      "latest",
+    "kubernetes-helmPlugins.helm-unittest": "latest",
+    "chart-testing":                        "latest",
+    "helm-docs":                            "latest",
+    "kubeconform":                          "latest",
+    "yamllint":                             "latest",
+    "yamale":                               "latest"
   },
   "shell": {
     "scripts": {

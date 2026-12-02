@@ -1,0 +1,12 @@
+{{- if .Values.config.content }}
+# application.yml as the values give it. A Secret: it names keystore passwords.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "tsl-test-server.configSecretName" . }}
+  labels:
+    {{- include "tsl-test-server.labels" . | nindent 4 }}
+type: Opaque
+data:
+  application.yml: {{ .Values.config.content | b64enc }}
+{{- end }}

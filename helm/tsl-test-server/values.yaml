@@ -1,0 +1,170 @@
+# The sections are fixed so that a later value has a place without a rename: names, image,
+# the server's configuration and files, service, probes, resources, security, volumes,
+# placement, pass-throughs, tests. README.md of the repository is the reference for the server.
+
+# -- Replaces the chart name in object names and labels.
+nameOverride: ""
+# -- Replaces the whole object name (default: the release name, with the chart name appended
+# unless it already contains it). Set it when other configuration has to name the Service:
+# the name is part of the addresses a list of lists points at.
+fullnameOverride: ""
+
+image:
+  # -- The server's image. Behind a registry mirror only this changes.
+  repository: ghcr.io/test-government/tsl-test-server
+  # -- Image tag: `sha-<short commit>` or a release version. Required unless `digest` is set;
+  # `latest` is refused. The image must run as a user other than root (uid 65532).
+  tag: ""
+  # -- Image digest (`sha256:` and 64 hexadecimal digits). When set, the reference is
+  # `repository:tag@digest` and the digest decides what runs.
+  digest: ""
+  # -- When the kubelet pulls the image.
+  pullPolicy: IfNotPresent
+  # -- Names of the pull secrets, as `- name: <secret>`. Used by the server's pod and the
+  # `helm test` pod.
+  pullSecrets: []
+
+# -- The address the lists are reached at, given to the server as `TSL_BASE_URL`. The server
+# does nothing with it by itself: a configuration reads it (`${TSL_BASE_URL}`) where a list of
+# lists has to name another list. Whoever loads the lists must be able to reach it.
+# @default -- `http://<Service>.<namespace>.svc:<service.port>`
+baseUrl: ""
+
+config:
+  # -- The server's configuration, the text of an `application.yml` as it is written for the
+  # jar (`tsl.trust-list-factory`, `tsl.trust-lists`, any Spring Boot property). Kept in a
+  # Secret, because it carries keystore passwords, and named to the server with
+  # `SPRING_CONFIG_ADDITIONAL_LOCATION`. Paths in it are paths in the pod: templates are under
+  # `/etc/tsl/templates`, keystores under `/etc/tsl/keys`.
+  content: ""
+  # -- Name of an existing Secret with the key `application.yml`, instead of `content`.
+  existingSecret: ""
+  # -- The example configuration of the image (a file under `examples/` of the repository) the
+  # server runs when neither `content` nor `existingSecret` is set. It needs no file from the
+  # values: its templates and keystores are in the image.
+  example: v5-vs-v6.yml
+
+templates:
+  # -- Trust list templates as text, file name to content (`--set-file`): each becomes a
+  # ConfigMap of its own, because one object holds 1 MiB, and all are mounted in
+  # `/etc/tsl/templates`.
+  files: {}
+  # -- Templates, or finished lists that have to be served byte for byte, as base64, file name
+  # to content: for a file whose line ends or encoding must not change on the way.
+  binaryFiles: {}
+  # -- Names of existing ConfigMaps whose keys are mounted in `/etc/tsl/templates` as well.
+  existingConfigMaps: []
+
+keystores:
+  # -- Keystores and truststores as base64, file name to content: one Secret, mounted in
+  # `/etc/tsl/keys`.
+  files: {}
+  # -- Names of existing Secrets whose keys are mounted in `/etc/tsl/keys` as well.
+  existingSecrets: []
+
+# -- Further environment variables of the server's container, as Kubernetes `env` entries
+# (`name` with `value` or `valueFrom`): `JAVA_TOOL_OPTIONS`, a Spring Boot property, a variable
+# the configuration reads. A name the chart sets itself is refused.
+extraEnv: []
+
+# -- Number of pods. The server keeps nothing: every pod builds the same lists from the same
+# files, but signs them itself, so two pods serve lists with different signatures.
+replicaCount: 1
+
+service:
+  # -- Service type.
+  type: ClusterIP
+  # -- Service port. The container listens on 8080.
+  port: 8080
+  # -- Fixed node port, used only when `type` is `NodePort`; empty lets the cluster choose.
+  nodePort: null
+  # -- Annotations of the Service.
+  annotations: {}
+
+serviceAccount:
+  # -- Create a ServiceAccount for the pod. It has no role and its token is not mounted.
+  create: true
+  # -- Name of the ServiceAccount. Empty: the chart's full name when `create` is true, else
+  # `default`.
+  name: ""
+  # -- Annotations of the created ServiceAccount.
+  annotations: {}
+
+# The probes call Spring Boot's health addresses: `/actuator/health/readiness` (start-up and
+# readiness) and `/actuator/health/liveness`. A configuration must leave them exposed.
+probes:
+  startup:
+    # -- Hold the other probes back until the server answers once.
+    enabled: true
+    # -- Seconds between attempts.
+    periodSeconds: 2
+    # -- Seconds one attempt may take.
+    timeoutSeconds: 2
+    # -- Attempts before the container is restarted. With `periodSeconds` this is the start-up
+    # budget, 180 seconds by default: the server signs every list before it answers.
+    failureThreshold: 90
+  readiness:
+    # -- Take the pod out of the Service while the server does not answer.
+    enabled: true
+    # -- Seconds between attempts.
+    periodSeconds: 5
+    # -- Seconds one attempt may take.
+    timeoutSeconds: 2
+    # -- Failed attempts before the pod is not ready.
+    failureThreshold: 3
+  liveness:
+    # -- Restart the container when the server stops answering.
+    enabled: true
+    # -- Seconds between attempts.
+    periodSeconds: 20
+    # -- Seconds one attempt may take.
+    timeoutSeconds: 2
+    # -- Failed attempts before the container is restarted.
+    failureThreshold: 3
+
+# -- Requests and limits of the server's container. Empty by default: the server has not been
+# load-tested by this repository, so the chart has no figure to offer. The JVM's heap is 75% of
+# the memory limit (`JAVA_TOOL_OPTIONS` of the image).
+resources: {}
+
+security:
+  # -- User id of the process. The default is the image's own user (`USER` in the Dockerfile).
+  # `null` leaves the choice to the image or to the cluster.
+  runAsUser: 65532
+  # -- Group id of the process, as `runAsUser`.
+  runAsGroup: 65532
+  # -- Group that owns the volumes, so that the process can read the mounted Secrets.
+  # `null` leaves volumes as the cluster made them.
+  fsGroup: 65532
+
+volumes:
+  tmp:
+    # -- Size limit of the `emptyDir` at `/tmp`, the only place the server writes (its embedded
+    # Tomcat's working directory). Nothing is kept there.
+    sizeLimit: 64Mi
+
+# -- Seconds between the stop signal and the kill.
+terminationGracePeriodSeconds: 30
+
+# -- Annotations of the server's pod.
+podAnnotations: {}
+# -- Extra labels of the server's pod and the `helm test` pod.
+podLabels: {}
+# -- Node selector of the server's pod and the `helm test` pod.
+nodeSelector: {}
+# -- Tolerations of the server's pod and the `helm test` pod.
+tolerations: []
+# -- Affinity of the server's pod.
+affinity: {}
+# -- Priority class of the server's pod.
+priorityClassName: ""
+
+# -- Extra volumes of the server's pod.
+extraVolumes: []
+# -- Extra volume mounts of the server's container.
+extraVolumeMounts: []
+
+tests:
+  # -- Render the `helm test` pod: it calls the server's readiness address through the
+  # Service. It exists only while `helm test` runs.
+  enabled: true

@@ -1,0 +1,19 @@
+apiVersion: v2
+name: tsl-test-server
+description: >-
+  Kubernetes deployment of TSL-test-server (Test-Government/TSL-test-server), which creates,
+  signs and serves trust lists for tests: lists of lists and trusted lists from templates,
+  signed with keys of your own. A test tool with no support promise, never for production.
+type: application
+# The chart is versioned on its own, and a version that ends in -SNAPSHOT is a checkout, not a
+# publication.
+version: 0.1.0-SNAPSHOT
+kubeVersion: ">=1.25.0-0"
+keywords:
+  - tsl
+  - trust-list
+  - eidas
+  - test
+home: https://github.com/Test-Government/TSL-test-server
+sources:
+  - https://github.com/Test-Government/TSL-test-server
