@@ -28,6 +28,55 @@ By default, the application is accessible on port `8080`, i.e. http://localhost:
 Usable example configurations, templates and keystores can be found in the [`examples/`](examples) directory.
 For more information see [here](examples/README.md).
 
+## Running the container
+
+The [`Dockerfile`](Dockerfile) builds the application JAR and an image that runs it.
+The image is published as `ghcr.io/test-government/tsl-test-server`:
+* `sha-<commit>` for every commit on `main`;
+* `<version>` for a release tag `v<version>`.
+
+There is no `latest` tag: pin one of the above.
+
+The image contains the [`examples/`](examples) directory at `/app/examples`, and `/app` is the working directory,
+so the example configurations run as they are written:
+
+```shell
+docker run --rm -p 8080:8080 \
+  -e SPRING_CONFIG_ADDITIONAL_LOCATION=file:examples/v5-vs-v6.yml \
+  ghcr.io/test-government/tsl-test-server:<tag>
+```
+
+To run your own configuration, mount it together with its templates and keystores, and point
+`SPRING_CONFIG_ADDITIONAL_LOCATION` at it. Paths in the configuration are the paths inside the container:
+
+```shell
+docker run --rm -p 8080:8080 \
+  -v /path/to/my/config:/config:ro \
+  -e SPRING_CONFIG_ADDITIONAL_LOCATION=file:/config/configuration.yml \
+  ghcr.io/test-government/tsl-test-server:<tag>
+```
+
+Without a configuration the application stops at startup, as the JAR does.
+
+About the image:
+* It runs as the numeric user `65532:65532`, needs no capability, and writes only to `/tmp`.
+  With a read-only root file system, make `/tmp` writable (`--read-only --tmpfs /tmp`).
+* The mounted files must be readable by that user.
+* Health is served by Spring Boot Actuator: `/actuator/health`, `/actuator/health/liveness` and
+  `/actuator/health/readiness`.
+* The heap is 75% of the container's memory limit (`JAVA_TOOL_OPTIONS`); set the variable to size it differently.
+
+## Development
+
+Checks that need no Docker run through [Devbox](https://www.jetify.com/devbox): `devbox run ci`
+([`scripts/ci.sh`](scripts/ci.sh)).
+The image is checked by building it and running [`scripts/smoke.sh`](scripts/smoke.sh) against it:
+
+```shell
+docker build -t tsl-test-server .
+sh scripts/smoke.sh tsl-test-server
+```
+
 ## Configuring the application
 
 The following chapters describe application-specific configuration parameters.
