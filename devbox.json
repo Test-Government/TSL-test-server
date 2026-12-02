@@ -1,0 +1,13 @@
+{
+  "packages": {
+    "shellcheck": "latest",
+    "hadolint":   "latest",
+    "actionlint": "latest",
+    "zizmor":     "latest"
+  },
+  "shell": {
+    "scripts": {
+      "ci": ["sh scripts/ci.sh"]
+    }
+  }
+}

@@ -1,0 +1,8 @@
+# The image is built from the wrapper, pom.xml, src/ and examples/: nothing else is sent.
+*
+!mvnw
+!.mvn/
+!pom.xml
+!src/
+!examples/
+.mvn/wrapper/maven-wrapper.jar

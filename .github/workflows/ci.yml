@@ -1,0 +1,94 @@
+# The gate, the image, and publishing it.
+#
+#   pull request   gate, test
+#   push to main   gate, test  ->  publish: ghcr.io/test-government/tsl-test-server:sha-<commit>
+#   tag v<x.y.z>   gate, test  ->  publish: the same image built from the tag, also as <x.y.z>
+#
+# No `latest`: an image is published under a name that is not moved, and whoever uses it pins one.
+#
+# The organisation's rules for a workflow that publishes, and where they are kept:
+# - only a push, only the first attempt of a run: the `if` of `publish`. A re-run publishes
+#   nothing; a failed publish is repaired by a new commit;
+# - not startable by hand: there is no workflow_dispatch here;
+# - `publish` cannot start unless `gate` and `test` of this run, so of this commit, passed;
+# - only `publish` can write packages, and it runs on main or on a tag, never for a pull request;
+# - only in Test-Government/TSL-test-server: a fork has this file too, and a push to its main
+#   must not try to publish.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  # The organisation's shared job: `devbox run ci` (devbox.json, scripts/ci.sh), which needs no
+  # Docker. The check it reports is "gate / ci".
+  gate:
+    permissions:
+      contents: read
+    uses: Test-Government/.github/.github/workflows/ci.yml@main
+
+  # The image, built as the Dockerfile says (which compiles the code) and run on an example
+  # configuration. A check is added in scripts/smoke.sh, not here.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build the image
+        run: docker build --tag tsl-test-server:ci .
+      - name: run it
+        run: sh scripts/smoke.sh tsl-test-server:ci
+
+  publish:
+    needs: [gate, test]
+    if: >-
+      github.repository == 'Test-Government/TSL-test-server' && github.event_name == 'push'
+      && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # push the image to ghcr.io
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No emulator: the jar is built on the runner's own platform and the runtime stage of the
+      # Dockerfile runs no command, so the arm64 image is put together without running arm64 code.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # sha-<short> for every build; <version> as well for a v<version> tag.
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/test-government/tsl-test-server
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=sha
+      # No cache: what this job builds is what it publishes, and a cache of this repository is
+      # written by jobs that run a pull request's code.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
