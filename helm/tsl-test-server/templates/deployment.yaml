@@ -23,6 +23,11 @@ spec:
         # The server reads its files once, when it starts: a change of what the values carry is
         # a change of the pod. A change inside an existing ConfigMap or Secret is not seen here.
         checksum/files: {{ dict "config" .Values.config "templates" .Values.templates "keystores" .Values.keystores | toJson | sha256sum }}
+        {{- if .Values.metrics.podAnnotations.enabled }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /actuator/prometheus
+        {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

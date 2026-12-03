@@ -64,6 +64,14 @@ About the image:
 * The mounted files must be readable by that user.
 * Health is served by Spring Boot Actuator: `/actuator/health`, `/actuator/health/liveness` and
   `/actuator/health/readiness`.
+* Metrics are served at `/actuator/prometheus`, in the Prometheus text format and without
+  authentication: `http_server_requests_seconds` (a histogram with the labels `method`, `uri` and
+  `status`, buckets from 5 ms to 60 s; every list is under `uri="/{tslEntity}"`),
+  `process_cpu_seconds_total`, `process_resident_memory_bytes` and Micrometer's `jvm_*`. The same
+  names as in the other Test-Government mocks.
+* A configuration that sets `management.endpoints.web.exposure.include` keeps `health` and
+  `prometheus` all the same: the server adds the two to the list and removes nothing. Metrics
+  are switched off with `management.endpoint.prometheus.access: none`.
 * The heap is 75% of the container's memory limit (`JAVA_TOOL_OPTIONS`); set the variable to size it differently.
 
 ## Running on Kubernetes

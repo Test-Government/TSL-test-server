@@ -67,10 +67,16 @@ example=$(sed -n 's/^  example: //p' "$chart/values.yaml")
 grep -q 'wget -qO- http://127.0.0.1:8080/actuator/health/readiness' Dockerfile \
     || fail "the Dockerfile's HEALTHCHECK is not /actuator/health/readiness on 8080"
 grep -q 'path: /actuator/health/{{ .group }}$' "$chart/templates/_helpers.tpl" || fail "the probes do not call /actuator/health/<group>"
+# The metrics address: the registry is in the build, and both ways of telling a Prometheus name
+# the address Spring Boot serves it at.
+grep -q '<artifactId>micrometer-registry-prometheus</artifactId>' pom.xml || fail "pom.xml has no micrometer-registry-prometheus: the image serves no metrics"
+grep -q 'path: /actuator/prometheus$' "$chart/templates/servicemonitor.yaml" || fail "the ServiceMonitor does not scrape /actuator/prometheus"
+grep -q 'prometheus.io/path: /actuator/prometheus$' "$chart/templates/deployment.yaml" || fail "the pod's annotations do not name /actuator/prometheus"
+grep -q 'prometheus.io/port: "8080"$' "$chart/templates/deployment.yaml" || fail "the pod's annotations do not name port 8080"
 # The liveness and readiness addresses exist because the server's own configuration says so.
 tr -s '\n ' '  ' < src/main/resources/application.yml | grep -q 'probes: enabled: true' \
     || fail "src/main/resources/application.yml does not enable the health probes"
-printf '8080, /tmp, /app/examples/%s, /actuator/health/readiness\n' "$example"
+printf '8080, /tmp, /app/examples/%s, /actuator/health/readiness, /actuator/prometheus\n' "$example"
 
 step "ci/ holds the gate's overlays and nothing else"
 expected=$(for v in $variants; do printf '%s\n' "$chart/ci/$v-values.yaml"; done | sort)
@@ -105,17 +111,19 @@ for kube in $kube_versions; do
         step "helm template | kubeconform -strict, $variant, Kubernetes $kube"
         helm template gate "$chart" --namespace gate --kube-version "$kube" -f "$chart/ci/$variant-values.yaml" \
             > build/chart/rendered.yaml
-        kubeconform -strict -summary -kubernetes-version "$kube" -cache build/chart/schemas build/chart/rendered.yaml
+        # ServiceMonitor is the Prometheus Operator's type, not the Kubernetes API's: kubeconform
+        # has no schema for it here, and the unit tests are what holds its shape.
+        kubeconform -strict -summary -skip ServiceMonitor -kubernetes-version "$kube" -cache build/chart/schemas build/chart/rendered.yaml
         sed -n 's/^kind: //p' build/chart/rendered.yaml >> build/chart/kinds.txt
     done
 done
 
-step "the chart renders a Deployment, a Service, a ServiceAccount, Secrets, ConfigMaps, the helm test Pod and no other kind"
+step "the chart renders a Deployment, a Service, a ServiceAccount, Secrets, ConfigMaps, a ServiceMonitor, the helm test Pod and no other kind"
 # Every variant taken together. A claim or an object of a custom resource type fails here until
 # this line names it, and the chart's README with it.
 kinds=$(sort -u build/chart/kinds.txt | tr '\n' ' ')
-[ "$kinds" = "ConfigMap Deployment Pod Secret Service ServiceAccount " ] \
-    || fail "the variants render the kinds '$kinds', not 'ConfigMap Deployment Pod Secret Service ServiceAccount '"
+[ "$kinds" = "ConfigMap Deployment Pod Secret Service ServiceAccount ServiceMonitor " ] \
+    || fail "the variants render the kinds '$kinds', not 'ConfigMap Deployment Pod Secret Service ServiceAccount ServiceMonitor '"
 printf '%s\n' "$kinds"
 
 step "helm unittest"
@@ -152,7 +160,7 @@ tar -tzf build/chart/package/tsl-test-server-*.tgz | sort > build/chart/package/
 if grep -E '^tsl-test-server/(ci|tests)/|gotmpl' build/chart/package/files.txt; then
     fail "the package contains files .helmignore should keep out"
 fi
-for file in Chart.yaml values.yaml values.schema.json README.md templates/deployment.yaml templates/service.yaml templates/config.yaml templates/templates.yaml templates/keystores.yaml templates/tests/test-connection.yaml; do
+for file in Chart.yaml values.yaml values.schema.json README.md templates/deployment.yaml templates/service.yaml templates/config.yaml templates/templates.yaml templates/keystores.yaml templates/servicemonitor.yaml templates/tests/test-connection.yaml; do
     grep -qx "tsl-test-server/$file" build/chart/package/files.txt || fail "the package lacks $file"
 done
 cat build/chart/package/files.txt

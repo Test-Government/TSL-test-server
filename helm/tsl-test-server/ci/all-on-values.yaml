@@ -89,6 +89,15 @@ security:
 volumes:
   tmp:
     sizeLimit: 8Mi
+metrics:
+  serviceMonitor:
+    enabled: true
+    interval: 15s
+    scrapeTimeout: 10s
+    labels:
+      release: prometheus
+  podAnnotations:
+    enabled: true
 terminationGracePeriodSeconds: 10
 podAnnotations:
   example.invalid/note: tsl

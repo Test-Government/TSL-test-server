@@ -143,6 +143,26 @@ volumes:
     # Tomcat's working directory). Nothing is kept there.
     sizeLimit: 64Mi
 
+# The server's metrics are at `/actuator/prometheus` on the Service's port, in the Prometheus
+# text format, whether or not anything here is switched on: these values only tell a Prometheus
+# where to look.
+metrics:
+  serviceMonitor:
+    # -- Create a ServiceMonitor (`monitoring.coreos.com/v1`) for the Service: for a cluster
+    # that runs the Prometheus Operator. The cluster refuses the object without that type.
+    enabled: false
+    # -- How often Prometheus scrapes; empty leaves it to Prometheus.
+    interval: ""
+    # -- How long one scrape may take; empty leaves it to Prometheus.
+    scrapeTimeout: ""
+    # -- Extra labels of the ServiceMonitor: what the Prometheus selects its ServiceMonitors by.
+    labels: {}
+  podAnnotations:
+    # -- Annotate the pod with `prometheus.io/scrape`, `prometheus.io/port` and
+    # `prometheus.io/path`: for a Prometheus that finds its targets by these annotations, where
+    # there is no ServiceMonitor type.
+    enabled: false
+
 # -- Seconds between the stop signal and the kill.
 terminationGracePeriodSeconds: 30
 

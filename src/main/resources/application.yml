@@ -15,7 +15,15 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        # A configuration that sets its own list still serves `health` and `prometheus`:
+        # MetricsExposureEnvironmentPostProcessor adds the two to whatever stands here.
+        include: health,info,prometheus
+  metrics:
+    distribution:
+      slo:
+        # http_server_requests_seconds as a histogram, with the buckets the other
+        # Test-Government mocks use.
+        http.server.requests: 5ms,10ms,25ms,50ms,100ms,250ms,500ms,1s,2500ms,5s,10s,30s,60s
   info:
     os:
       enabled: true
