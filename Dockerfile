@@ -18,6 +18,19 @@ WORKDIR /src
 COPY --chmod=0755 mvnw ./
 COPY .mvn ./.mvn
 COPY pom.xml ./
+# The wrapper's jar (wrapperUrl in .mvn/wrapper/maven-wrapper.properties) is fetched here and not
+# by mvnw, which asks once, quietly, and goes on without it: several attempts, the server's
+# answer in the build's output when they fail, and the bytes checked.
+ARG MAVEN_WRAPPER_JAR_SHA256=e63a53cfb9c4d291ebe3c2b0edacb7622bbc480326beaa5a0456e412f52f066a
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN url=$(sed -n 's/^wrapperUrl=//p' .mvn/wrapper/maven-wrapper.properties) \
+    && for attempt in 1 2 3 4 5; do \
+           if wget --no-verbose --server-response --timeout=30 --output-document=.mvn/wrapper/maven-wrapper.jar "$url"; then break; fi; \
+           rm -f .mvn/wrapper/maven-wrapper.jar; \
+           echo "attempt $attempt to fetch $url failed" >&2; \
+           sleep $((attempt * 10)); \
+       done \
+    && echo "$MAVEN_WRAPPER_JAR_SHA256  .mvn/wrapper/maven-wrapper.jar" | sha256sum --check -
 RUN ./mvnw --batch-mode --no-transfer-progress dependency:go-offline
 COPY src ./src
 RUN ./mvnw --batch-mode --no-transfer-progress package \
