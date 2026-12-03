@@ -107,6 +107,38 @@ The variables the chart sets:
 Any other goes into `extraEnv`, as Kubernetes `env` entries. An entry that names one of the
 three is refused: it would stand twice in the pod.
 
+## Metrics
+
+The image serves its metrics at `/actuator/prometheus` on the Service's port, in the Prometheus
+text format and without authentication, whatever the values say. The chart tells a Prometheus
+where to look, in one of two ways, both off by default:
+
+```yaml
+metrics:
+  serviceMonitor:
+    enabled: true          # a cluster with the Prometheus Operator (monitoring.coreos.com/v1)
+    labels:
+      release: prometheus  # whatever that Prometheus selects its ServiceMonitors by
+  podAnnotations:
+    enabled: true          # a Prometheus that reads prometheus.io/scrape, /port and /path
+```
+
+Switch on one of them: with both, a Prometheus that reads both scrapes every pod twice.
+
+| Metric | Labels | |
+|---|---|---|
+| `http_server_requests_seconds` (histogram) | `method`, `uri`, `status`; Spring's `outcome`, `exception`, `error` | requests and their duration. Every list is under `uri="/{tslEntity}"`, an unknown one with `status="404"`; buckets from 5 ms to 60 s |
+| `process_cpu_seconds_total`, `process_resident_memory_bytes` | | the process |
+| `jvm_memory_used_bytes`, `jvm_gc_pause_seconds`, `jvm_threads_live_threads`, the rest of Micrometer's `jvm_*` | | the JVM; `jvm_gc_pause_seconds` appears with the first collection |
+
+The names and labels in the first two rows are the ones the other Test-Government mocks use
+for the same thing.
+
+A configuration (`config.content`) may carry its own
+`management.endpoints.web.exposure.include`: the server adds `health` and `prometheus` to that
+list and takes nothing from it, so the probes and the metrics do not depend on it. To serve no
+metrics, set `management.endpoint.prometheus.access: none` in the configuration.
+
 ## Addresses in the lists
 
 A list of lists points at other lists by address, and a template usually takes that address
@@ -137,7 +169,8 @@ default for that reason.
   `config.existingSecret` and `keystores.existingSecrets`. The keys of a trust list for tests
   should matter to nothing.
 - The chart has no Ingress and no NetworkPolicy. The server has no authentication and serves
-  plain HTTP; Spring Boot's `health` and `info` addresses are served on the same port.
+  plain HTTP; Spring Boot's `health`, `info` and `prometheus` addresses are served on the same
+  port.
 - Whatever trusts a list served here trusts whoever can change this release. Nothing that
   trusts it may be reachable by anything that matters.
 
@@ -168,7 +201,8 @@ image:
 
 ## Not in this chart
 
-No Ingress, no NetworkPolicy, no metrics, no autoscaling, no PodDisruptionBudget: a test tool.
+No Ingress, no NetworkPolicy, no autoscaling, no PodDisruptionBudget, no dashboard and no alert
+rule: a test tool.
 
 ## Values
 
@@ -190,6 +224,11 @@ No Ingress, no NetworkPolicy, no metrics, no autoscaling, no PodDisruptionBudget
 | image.tag | string | `""` | Image tag: `sha-<short commit>` or a release version. Required unless `digest` is set; `latest` is refused. The image must run as a user other than root (uid 65532). |
 | keystores.existingSecrets | list | `[]` | Names of existing Secrets whose keys are mounted in `/etc/tsl/keys` as well. |
 | keystores.files | object | `{}` | Keystores and truststores as base64, file name to content: one Secret, mounted in `/etc/tsl/keys`. |
+| metrics.podAnnotations.enabled | bool | `false` | Annotate the pod with `prometheus.io/scrape`, `prometheus.io/port` and `prometheus.io/path`: for a Prometheus that finds its targets by these annotations, where there is no ServiceMonitor type. |
+| metrics.serviceMonitor.enabled | bool | `false` | Create a ServiceMonitor (`monitoring.coreos.com/v1`) for the Service: for a cluster that runs the Prometheus Operator. The cluster refuses the object without that type. |
+| metrics.serviceMonitor.interval | string | `""` | How often Prometheus scrapes; empty leaves it to Prometheus. |
+| metrics.serviceMonitor.labels | object | `{}` | Extra labels of the ServiceMonitor: what the Prometheus selects its ServiceMonitors by. |
+| metrics.serviceMonitor.scrapeTimeout | string | `""` | How long one scrape may take; empty leaves it to Prometheus. |
 | nameOverride | string | `""` | Replaces the chart name in object names and labels. |
 | nodeSelector | object | `{}` | Node selector of the server's pod and the `helm test` pod. |
 | podAnnotations | object | `{}` | Annotations of the server's pod. |
