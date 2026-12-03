@@ -36,9 +36,12 @@ user=$(docker image inspect --format '{{.Config.User}}' "$image")
 [ "$user" = "65532:65532" ] || fail "the image's user is '$user', not 65532:65532"
 ok "the image's user is $user"
 
+# The exposure list is one a configuration written before the server had metrics would carry:
+# the metrics address has to be served all the same.
 docker run -d --name "$name" \
     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
     -e SPRING_CONFIG_ADDITIONAL_LOCATION=file:examples/v5-vs-v6.yml \
+    -e MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE=health,info \
     -e TSL_BASE_URL="$base_url" \
     "$image" >/dev/null
 
@@ -87,6 +90,38 @@ headers EE_T-v6-ec.xml | grep -iq 'content-type: application/xml' || fail "EE_T-
 ok "the media type is application/xml"
 headers no-such-list.xml | grep -q ' 404' || fail "an unknown list is not answered with 404"
 ok "an unknown list is 404"
+
+# Metrics, in the Prometheus text format: the names the Test-Government mocks share, and a
+# request for a list counted under its method, address pattern and status.
+headers actuator/prometheus | grep -iq 'content-type: text/plain' || fail "actuator/prometheus is not text/plain"
+ok "actuator/prometheus is served as text/plain although the exposure list does not name it"
+# The number of answered requests for a list with status 200, as the server counts them.
+served() {
+    get actuator/prometheus | awk '/^http_server_requests_seconds_count\{/ && /method="GET"/ && /status="200"/ && /uri="\/\{tslEntity\}"/ { print int($NF); found = 1 } END { if (!found) print 0 }'
+}
+before=$(served)
+get EE_T-v6-ec.xml >/dev/null || fail "EE_T-v6-ec.xml is not served"
+after=$(served)
+[ "$after" -eq $((before + 1)) ] || fail "a request for a list moved its counter from $before to $after, not by one"
+ok "a request for a list moves http_server_requests_seconds_count{method=GET,status=200,uri=/{tslEntity}} ($before -> $after)"
+metrics=$(get actuator/prometheus)
+for series in \
+    'http_server_requests_seconds_bucket{.*le="0.005"' \
+    'http_server_requests_seconds_bucket{.*le="60.0"' \
+    'http_server_requests_seconds_bucket{.*le="+Inf"' \
+    'http_server_requests_seconds_sum{' \
+    'process_cpu_seconds_total ' \
+    'process_resident_memory_bytes ' \
+    'jvm_memory_used_bytes{' \
+    'jvm_gc_memory_allocated_bytes_total ' \
+    'jvm_threads_live_threads '; do
+    printf '%s\n' "$metrics" | grep -q "^$series" || fail "the metrics have no series $series"
+    ok "metrics: $series"
+done
+buckets=$(printf '%s\n' "$metrics" | grep '^http_server_requests_seconds_bucket{' | grep 'status="200"' | grep -F 'uri="/{tslEntity}"' | sed 's/.*le="\([^"]*\)".*/\1/' | xargs)
+[ "$buckets" = "0.005 0.01 0.025 0.05 0.1 0.25 0.5 1.0 2.5 5.0 10.0 30.0 60.0 +Inf" ] \
+    || fail "the histogram's buckets are '$buckets'"
+ok "the histogram's buckets are $buckets"
 
 # The stop signal reaches the JVM, which is process 1: it ends itself, with 143.
 docker stop --time 20 "$name" >/dev/null

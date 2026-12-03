@@ -1,0 +1,2 @@
+org.springframework.boot.EnvironmentPostProcessor=\
+ee.test_gov.tsl.server.metrics.MetricsExposureEnvironmentPostProcessor
