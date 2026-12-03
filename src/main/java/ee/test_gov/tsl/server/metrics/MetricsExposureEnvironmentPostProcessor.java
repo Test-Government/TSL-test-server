@@ -2,12 +2,14 @@ package ee.test_gov.tsl.server.metrics;
 
 import org.springframework.boot.EnvironmentPostProcessor;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
 
-import java.util.Arrays;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -27,9 +29,13 @@ public class MetricsExposureEnvironmentPostProcessor implements EnvironmentPostP
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
-        final String configured = environment.getProperty(INCLUDE, "");
+        // Bound as the endpoints bind it, so that a list written as a YAML sequence or as indexed keys
+        // (include[0], …_INCLUDE_0_) is read like one written as a comma-separated value.
+        final List<String> configured = Binder.get(environment)
+                .bind(INCLUDE, Bindable.listOf(String.class))
+                .orElse(List.of());
         final Set<String> include = new LinkedHashSet<>();
-        Arrays.stream(configured.split(","))
+        configured.stream()
                 .map(String::trim)
                 .filter(name -> !name.isEmpty())
                 .forEach(include::add);

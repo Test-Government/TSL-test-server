@@ -36,12 +36,14 @@ user=$(docker image inspect --format '{{.Config.User}}' "$image")
 [ "$user" = "65532:65532" ] || fail "the image's user is '$user', not 65532:65532"
 ok "the image's user is $user"
 
-# The exposure list is one a configuration written before the server had metrics would carry:
-# the metrics address has to be served all the same.
+# The exposure list is one a configuration written before the server had metrics would carry,
+# as a list of two entries (what a YAML sequence in the file is): the metrics address has to be
+# served all the same.
 docker run -d --name "$name" \
     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
     -e SPRING_CONFIG_ADDITIONAL_LOCATION=file:examples/v5-vs-v6.yml \
-    -e MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE=health,info \
+    -e MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE_0_=health \
+    -e MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE_1_=info \
     -e TSL_BASE_URL="$base_url" \
     "$image" >/dev/null
 
